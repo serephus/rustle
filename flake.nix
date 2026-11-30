@@ -1,0 +1,227 @@
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crate2nix = {
+      url = "github:nix-community/crate2nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.cachix.inputs.nixpkgs.follows = "nixpkgs";
+      inputs.cachix.inputs.git-hooks.inputs.gitignore.follows = "crate2nix/pre-commit-hooks/gitignore";
+    };
+    nixit = {
+      url = "github:serephus/nixit";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-utils.follows = "flake-utils";
+      inputs.rust-overlay.follows = "rust-overlay";
+      inputs.crate2nix.follows = "crate2nix";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      nixit,
+      rust-overlay,
+      crate2nix,
+      ...
+    }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+    in
+    {
+      githubRepositories.rustle = nixit.lib.githubRepository {
+        owner = "serephus";
+        name = "rustle";
+
+        description = "Daily GitHub Rust trending repositories delivered to Telegram";
+        homepage = "https://github.com/serephus/rustle";
+        topics = [
+          "rust"
+          "github"
+          "telegram"
+          "trending"
+          "nix"
+        ];
+        visibility = "public";
+
+        features = {
+          wiki.enable = false;
+          issues.enable = true;
+          projects.enable = false;
+          discussions.enable = false;
+        };
+
+        is_template = false;
+        is_archived = false;
+
+        pull = {
+          merge.enable = true;
+          squash.enable = false;
+          rebase.enable = false;
+          auto_merge = true;
+          delete_branch_on_merge = true;
+          update_branch = true;
+        };
+
+        actions = {
+          enable = true;
+          policy = "all";
+          default_token_permissions = "read";
+          allow_pr_approval = false;
+        };
+
+        rulesets = {
+          default = {
+            enforcement = "active";
+            conditions.ref_name.include = [ "~DEFAULT_BRANCH" ];
+            rules = [
+              { type = "deletion"; }
+              { type = "non_fast_forward"; }
+            ];
+          };
+          pr = {
+            enforcement = "active";
+            conditions.ref_name.include = [ "~DEFAULT_BRANCH" ];
+            rules = [
+              {
+                type = "required_status_checks";
+                parameters = {
+                  do_not_enforce_on_create = true;
+                  strict_required_status_checks_policy = true;
+                  required_status_checks = [
+                    { "context" = "Nix Build"; }
+                    { "context" = "ubuntu-latest-x86_64-unknown-linux-gnu-nightly"; }
+                    { "context" = "ubuntu-latest-x86_64-unknown-linux-gnu-stable"; }
+                  ];
+                };
+              }
+            ];
+          };
+        };
+      };
+
+      nixosModules.default =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          cfg = config.services.rustle;
+          system = pkgs.stdenv.hostPlatform.system;
+        in
+        {
+          options.services.rustle = {
+            enable = lib.mkEnableOption "daily GitHub Rust trending report sent to Telegram";
+
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${system}.default;
+              defaultText = lib.literalExpression "self.packages.${system}.default";
+              description = "The rustle package to run.";
+            };
+
+            chatId = lib.mkOption {
+              type = lib.types.str;
+              description = "Telegram chat id (channel or group) that receives the report.";
+              example = "@my_rust_channel";
+            };
+
+            botTokenFile = lib.mkOption {
+              type = lib.types.path;
+              description = ''
+                Path to a file containing the Telegram bot token. The file is loaded as a
+                systemd credential at runtime and is never copied into the Nix store.
+              '';
+              example = "/run/secrets/rustle-bot-token";
+            };
+
+            limit = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = 10;
+              description = "Maximum number of repositories to include in the report.";
+            };
+
+            schedule = lib.mkOption {
+              type = lib.types.str;
+              default = "*-*-* 08:00:00";
+              description = "systemd calendar expression for when the report is sent.";
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            systemd.services.rustle = {
+              description = "Send daily GitHub Rust trending repositories to Telegram";
+              wants = [ "network-online.target" ];
+              after = [ "network-online.target" ];
+              serviceConfig = {
+                Type = "oneshot";
+                ExecStart = "${cfg.package}/bin/rustle";
+                LoadCredential = "telegram-bot-token:${cfg.botTokenFile}";
+                Environment = [
+                  "TELEGRAM_CHAT_ID=${cfg.chatId}"
+                  "TELEGRAM_BOT_TOKEN_FILE=%d/telegram-bot-token"
+                  "RUSTLE_LIMIT=${toString cfg.limit}"
+                ];
+                DynamicUser = true;
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectHome = true;
+                ProtectSystem = "strict";
+              };
+            };
+
+            systemd.timers.rustle = {
+              description = "Daily GitHub Rust trending report";
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnCalendar = cfg.schedule;
+                Persistent = true;
+                Unit = "rustle.service";
+              };
+            };
+          };
+        };
+    }
+    // flake-utils.lib.eachSystem systems (
+      system:
+      let
+        overlays = [ (import rust-overlay) ];
+        pkgs = import nixpkgs {
+          inherit system overlays;
+        };
+        rust = pkgs.rust-bin.stable.latest.default.override {
+          extensions = [
+            "rust-src"
+            "rustfmt"
+            "clippy"
+            "rust-analyzer"
+          ];
+        };
+        cargoNix = crate2nix.tools.${system}.appliedCargoNix {
+          name = "rust";
+          src = ./.;
+        };
+      in
+      {
+        packages.default = cargoNix.rootCrate.build;
+        defaultPackage = cargoNix.rootCrate.build;
+        devShell =
+          with pkgs;
+          mkShell {
+            name = "rustle";
+            buildInputs = [ rust ];
+          };
+      }
+    );
+}

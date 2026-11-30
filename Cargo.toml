@@ -1,0 +1,11 @@
+[package]
+name = "rustle"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { version = "1.0.105", features = ["std"] }
+chrono = { version = "0.4.45", features = ["clock", "std"] }
+scraper = "0.29.0"
+serde_json = { version = "1.0.154", features = ["std"] }
+ureq = { version = "2", features = ["tls", "gzip", "json"] }
