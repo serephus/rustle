@@ -152,6 +152,28 @@
               description = "Maximum number of repositories to include in the report.";
             };
 
+            proxy = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = ''
+                Proxy URL used for Telegram API connections, for example
+                `socks5://127.0.0.1:1080` or `http://proxy.example:8080`.
+                HTTP, SOCKS4, SOCKS4A and SOCKS5 proxies are supported.
+              '';
+              example = "socks5://127.0.0.1:1080";
+            };
+
+            proxyFile = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+              description = ''
+                Path to a file containing the Telegram proxy URL. Useful when the
+                proxy requires credentials. The file is loaded as a systemd
+                credential at runtime and is never copied into the Nix store.
+              '';
+              example = "/run/secrets/rustle-proxy";
+            };
+
             schedule = lib.mkOption {
               type = lib.types.str;
               default = "*-*-* 08:00:00";
@@ -160,6 +182,13 @@
           };
 
           config = lib.mkIf cfg.enable {
+            assertions = [
+              {
+                assertion = !(cfg.proxy != null && cfg.proxyFile != null);
+                message = "services.rustle.proxy and services.rustle.proxyFile are mutually exclusive";
+              }
+            ];
+
             systemd.services.rustle = {
               description = "Send daily GitHub Rust trending repositories to Telegram";
               wants = [ "network-online.target" ];
@@ -167,12 +196,19 @@
               serviceConfig = {
                 Type = "oneshot";
                 ExecStart = "${cfg.package}/bin/rustle";
-                LoadCredential = "telegram-bot-token:${cfg.botTokenFile}";
-                Environment = [
-                  "TELEGRAM_CHAT_ID=${cfg.chatId}"
-                  "TELEGRAM_BOT_TOKEN_FILE=%d/telegram-bot-token"
-                  "RUSTLE_LIMIT=${toString cfg.limit}"
-                ];
+                LoadCredential =
+                  [ "telegram-bot-token:${cfg.botTokenFile}" ]
+                  ++ lib.optional (cfg.proxyFile != null) "telegram-proxy:${cfg.proxyFile}";
+                Environment =
+                  [
+                    "TELEGRAM_CHAT_ID=${cfg.chatId}"
+                    "TELEGRAM_BOT_TOKEN_FILE=%d/telegram-bot-token"
+                    "RUSTLE_LIMIT=${toString cfg.limit}"
+                  ]
+                  ++ lib.optional (cfg.proxy != null) "RUSTLE_TELEGRAM_PROXY=${cfg.proxy}"
+                  ++ lib.optional (
+                    cfg.proxyFile != null
+                  ) "RUSTLE_TELEGRAM_PROXY_FILE=%d/telegram-proxy";
                 DynamicUser = true;
                 NoNewPrivileges = true;
                 PrivateTmp = true;

@@ -14,6 +14,7 @@ pub struct Config {
     pub limit: usize,
     pub api_base: String,
     pub trending_url: String,
+    pub proxy: Option<String>,
 }
 
 impl Config {
@@ -45,6 +46,7 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_API_BASE.to_string()),
             trending_url: non_empty_env("RUSTLE_TRENDING_URL")
                 .unwrap_or_else(|| DEFAULT_TRENDING_URL.to_string()),
+            proxy: read_optional_secret("RUSTLE_TELEGRAM_PROXY", "RUSTLE_TELEGRAM_PROXY_FILE")?,
         })
     }
 }
@@ -57,22 +59,27 @@ fn non_empty_env(key: &str) -> Option<String> {
 }
 
 fn read_secret(value_key: &str, file_key: &str) -> Result<String> {
+    read_optional_secret(value_key, file_key)?
+        .with_context(|| format!("set {value_key} or {file_key} to the Telegram bot token"))
+}
+
+fn read_optional_secret(value_key: &str, file_key: &str) -> Result<Option<String>> {
     if let Some(value) = non_empty_env(value_key) {
-        return Ok(value);
+        return Ok(Some(value));
     }
 
-    if let Some(path) = non_empty_env(file_key) {
-        let value = fs::read_to_string(&path)
-            .with_context(|| format!("reading {file_key} at {path}"))?
-            .trim()
-            .to_string();
+    let Some(path) = non_empty_env(file_key) else {
+        return Ok(None);
+    };
 
-        if value.is_empty() {
-            bail!("{file_key} at {path} is empty");
-        }
+    let value = fs::read_to_string(&path)
+        .with_context(|| format!("reading {file_key} at {path}"))?
+        .trim()
+        .to_string();
 
-        return Ok(value);
+    if value.is_empty() {
+        bail!("{file_key} at {path} is empty");
     }
 
-    bail!("set {value_key} or {file_key} to the Telegram bot token")
+    Ok(Some(value))
 }

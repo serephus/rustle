@@ -1,7 +1,13 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-pub fn send_message(api_base: &str, token: &str, chat_id: &str, text: &str) -> Result<()> {
+pub fn send_message(
+    api_base: &str,
+    token: &str,
+    chat_id: &str,
+    text: &str,
+    proxy: Option<&str>,
+) -> Result<()> {
     let url = format!(
         "{}/bot{}/sendMessage",
         api_base.trim_end_matches('/'),
@@ -15,7 +21,15 @@ pub fn send_message(api_base: &str, token: &str, chat_id: &str, text: &str) -> R
         "disable_web_page_preview": true,
     });
 
-    let response = match ureq::post(&url).send_json(payload) {
+    let mut agent = ureq::AgentBuilder::new();
+    if let Some(proxy) = proxy {
+        let proxy =
+            ureq::Proxy::new(proxy).context("RUSTLE_TELEGRAM_PROXY is not a valid proxy URL")?;
+        agent = agent.proxy(proxy);
+    }
+    let agent = agent.build();
+
+    let response = match agent.post(&url).send_json(payload) {
         Ok(response) => response,
         Err(ureq::Error::Status(code, _)) => {
             bail!("Telegram API rejected the message with HTTP {code}");

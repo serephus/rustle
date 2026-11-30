@@ -8,4 +8,4 @@ anyhow = { version = "1.0.105", features = ["std"] }
 chrono = { version = "0.4.45", features = ["clock", "std"] }
 scraper = "0.29.0"
 serde_json = { version = "1.0.154", features = ["std"] }
-ureq = { version = "2", features = ["tls", "gzip", "json"] }
+ureq = { version = "2", features = ["tls", "gzip", "json", "socks-proxy"] }
