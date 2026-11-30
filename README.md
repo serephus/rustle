@@ -30,6 +30,8 @@ Import the module and enable the service:
             chatId = "@my_rust_channel";
             botTokenFile = "/run/secrets/rustle-bot-token";
             # limit = 10;
+            # proxy = "socks5://127.0.0.1:1080";
+            # proxyFile = "/run/secrets/rustle-proxy";
             # schedule = "*-*-* 08:00:00";
           };
         }
@@ -76,4 +78,9 @@ The timer runs daily at 08:00 by default; change it with
 | `chatId` | required | Telegram channel/group to send to. |
 | `botTokenFile` | required | File containing the bot token. |
 | `limit` | `10` | Number of repositories per report. |
+| `proxy` | `null` | Proxy URL for Telegram connections (HTTP or SOCKS). |
+| `proxyFile` | `null` | File containing the Telegram proxy URL, for credentialed proxies. |
 | `schedule` | `*-*-* 08:00:00` | systemd calendar expression. |
+
+`proxy` and `proxyFile` are mutually exclusive. The proxy only applies to
+Telegram API requests; the GitHub trending page is fetched directly.

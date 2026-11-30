@@ -14,7 +14,13 @@ pub fn run() -> Result<()> {
     let message = report::render_markdown_v2(&repos, &date);
 
     for chunk in report::chunk_message(&message, TELEGRAM_MAX_CHARS) {
-        telegram::send_message(&config.api_base, &config.bot_token, &config.chat_id, &chunk)?;
+        telegram::send_message(
+            &config.api_base,
+            &config.bot_token,
+            &config.chat_id,
+            &chunk,
+            config.proxy.as_deref(),
+        )?;
     }
 
     println!("Sent report with {} repositories.", repos.len());
