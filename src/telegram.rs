@@ -1,5 +1,12 @@
-use anyhow::{Context, Result, bail};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow};
 use serde_json::json;
+
+const MAX_ATTEMPTS: u32 = 5;
+const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
+const MAX_BACKOFF: Duration = Duration::from_secs(8);
 
 pub fn send_message(
     api_base: &str,
@@ -29,21 +36,64 @@ pub fn send_message(
     }
     let agent = agent.build();
 
-    let response = match agent.post(&url).send_json(payload) {
+    let mut backoff = INITIAL_BACKOFF;
+
+    for attempt in 1..=MAX_ATTEMPTS {
+        match send_once(&agent, &url, &payload) {
+            Outcome::Sent => return Ok(()),
+            Outcome::Fatal(error) => return Err(error),
+            Outcome::Retryable(error) => {
+                if attempt == MAX_ATTEMPTS {
+                    return Err(error.context(format!("giving up after {MAX_ATTEMPTS} attempts")));
+                }
+
+                eprintln!(
+                    "Telegram request failed ({error:#}); retrying in {backoff:?} \
+                     (attempt {attempt}/{MAX_ATTEMPTS})"
+                );
+                thread::sleep(backoff);
+                backoff = next_backoff(backoff);
+            }
+        }
+    }
+
+    unreachable!("loop always returns on the final attempt")
+}
+
+fn send_once(agent: &ureq::Agent, url: &str, payload: &serde_json::Value) -> Outcome {
+    let response = match agent.post(url).send_json(payload) {
         Ok(response) => response,
         Err(ureq::Error::Status(code, _)) => {
-            bail!("Telegram API rejected the message with HTTP {code}");
+            let message = format!("Telegram API rejected the message with HTTP {code}");
+            let error = anyhow!(message);
+            return if is_retryable_status(code) {
+                Outcome::Retryable(error)
+            } else {
+                Outcome::Fatal(error)
+            };
         }
         Err(ureq::Error::Transport(error)) => {
-            bail!("could not reach the Telegram API ({})", error.kind());
+            return Outcome::Retryable(anyhow!(
+                "could not reach the Telegram API ({})",
+                error.kind()
+            ));
         }
     };
 
-    let body = response.into_string().unwrap_or_default();
+    let body = match response.into_string() {
+        Ok(body) => body,
+        Err(error) => {
+            return Outcome::Retryable(anyhow!(
+                "reading the Telegram API response failed ({})",
+                error.kind()
+            ));
+        }
+    };
+
     let body: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
 
     if body.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
-        return Ok(());
+        return Outcome::Sent;
     }
 
     let description = body
@@ -51,11 +101,29 @@ pub fn send_message(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("unknown error");
 
-    bail!("Telegram API did not accept the message: {description}");
+    Outcome::Fatal(anyhow!(
+        "Telegram API did not accept the message: {description}"
+    ))
+}
+
+fn is_retryable_status(code: u16) -> bool {
+    code == 429 || (500..600).contains(&code)
+}
+
+fn next_backoff(current: Duration) -> Duration {
+    (current * 2).min(MAX_BACKOFF)
+}
+
+enum Outcome {
+    Sent,
+    Retryable(anyhow::Error),
+    Fatal(anyhow::Error),
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn builds_expected_endpoint() {
         let api_base = "https://api.telegram.org/";
@@ -65,5 +133,21 @@ mod tests {
             "TOKEN"
         );
         assert_eq!(url, "https://api.telegram.org/botTOKEN/sendMessage");
+    }
+
+    #[test]
+    fn retries_rate_limits_and_server_errors() {
+        assert!(is_retryable_status(429));
+        assert!(is_retryable_status(500));
+        assert!(is_retryable_status(503));
+        assert!(!is_retryable_status(400));
+        assert!(!is_retryable_status(401));
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_the_cap() {
+        assert_eq!(next_backoff(INITIAL_BACKOFF), Duration::from_secs(1));
+        assert_eq!(next_backoff(Duration::from_secs(4)), MAX_BACKOFF);
+        assert_eq!(next_backoff(MAX_BACKOFF), MAX_BACKOFF);
     }
 }
