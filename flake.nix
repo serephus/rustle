@@ -222,6 +222,12 @@
                 PrivateTmp = true;
                 ProtectHome = true;
                 ProtectSystem = "strict";
+                # A failed run should not lose the day's report: keep retrying
+                # until it succeeds, backing off from one minute to one hour.
+                Restart = "on-failure";
+                RestartSec = "1min";
+                RestartSteps = 6;
+                RestartMaxDelaySec = "1h";
               };
             };
 

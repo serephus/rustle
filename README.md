@@ -70,6 +70,12 @@ systemctl list-timers rustle.timer
 The timer runs daily at 08:00 by default; change it with
 `services.rustle.schedule`.
 
+If a run fails, for example because the proxy or Telegram is temporarily
+unreachable, systemd restarts it with exponential backoff, from one minute up
+to one hour. It keeps retrying until the report is sent, so a transient outage
+does not lose the day's report. A scheduled run does not start a second copy
+while a retry is already in progress.
+
 ## Options
 
 | Option | Default | Description |
