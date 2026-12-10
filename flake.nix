@@ -43,7 +43,7 @@
         name = "rustle";
 
         description = "Daily GitHub Rust trending repositories delivered to Telegram";
-        homepage = "https://github.com/serephus/rustle";
+        homepage = "https://t.me/github_rust_daily_trends";
         topics = [
           "rust"
           "github"
