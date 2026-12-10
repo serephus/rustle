@@ -2,6 +2,7 @@
 name = "rustle"
 version = "0.1.0"
 edition = "2024"
+license-file = "LICENSE"
 
 [dependencies]
 anyhow = { version = "1.0.105", features = ["std"] }
